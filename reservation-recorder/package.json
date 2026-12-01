@@ -4,13 +4,14 @@
   "description": "Consume las solicitudes {type:'reservation.requested', body} desde SQS, inserta la reserva en PostgreSQL y ocupa la habitación",
   "main": "index.js",
   "scripts": {
-    "test": "node --check index.js && node --check src/handler.js && node --check src/reservation.service.js && node --check src/reservation.repository.js && node --check src/notifier.js && echo OK"
+    "test": "node --check index.js && node --check src/handler.js && node --check src/reservation.service.js && node --check src/reservation.repository.js && node --check src/notifier.js && node --test src/dashboard-event.test.js src/notifier.test.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@aws-sdk/client-lambda": "^3.1182.0",
     "pg": "^8.23.1"
   }
 }

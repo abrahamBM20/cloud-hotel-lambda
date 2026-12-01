@@ -1,0 +1,12 @@
+{
+  "name": "audit-trail-logger",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1165.0"
+  }
+}

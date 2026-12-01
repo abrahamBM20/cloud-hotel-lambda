@@ -1,12 +1,5 @@
-// Único lugar que entrega los avisos del hotel mediante EmailJS o logs.
-//
-// Variables de entorno:
-//   NOTIFY_MODE=log|emailjs
-//   EMAILJS_SERVICE_ID, EMAILJS_TEMPLATE_ID, EMAILJS_PUBLIC_KEY
-//   EMAILJS_PRIVATE_KEY (opcional, recomendado para proteger el envío server-side)
-//
-// Toda respuesta que no sea un 2xx con JSON se trata como error: el mensaje se reintenta y, tras 3 intentos,
-// va a la DLQ. Así un aviso nunca se da por entregado cuando no se creó.
+"use strict";
+
 const EMAILJS_ENDPOINT = "https://api.emailjs.com/api/v1.0/email/send";
 const TIMEOUT_MS = 8000;
 
@@ -15,9 +8,8 @@ async function sendNotice(text, recipient) {
     console.log(`[NOTIFY_MODE=log] Aviso del hotel:\n${text}`);
     return { delivered: false };
   }
-
   if (process.env.NOTIFY_MODE !== "emailjs") {
-    throw new Error("NOTIFY_MODE debe ser log o emailjs");
+    throw new Error("NOTIFY_MODE debe ser emailjs o log");
   }
 
   const serviceId = process.env.EMAILJS_SERVICE_ID;
@@ -48,21 +40,24 @@ async function sendNotice(text, recipient) {
           recipient,
           message: text,
           text,
-          subject: "Actualización de reserva - Hotel Boutique 360",
+          subject: "Confirmación de reserva - Hotel Boutique 360",
           hotel_name: "Hotel Boutique 360",
         },
       }),
       signal: controller.signal,
     });
+
     const responseBody = await response.text();
     if (!response.ok) {
-      throw new Error(`EmailJS rechazó el envío (${response.status}): ${responseBody.slice(0, 300)}`);
+      throw new Error(
+        `EmailJS rechazó el envío (${response.status}): ${responseBody.slice(0, 300)}`,
+      );
     }
   } finally {
     clearTimeout(timeout);
   }
 
-  console.log("Aviso enviado por EmailJS");
+  console.log("Aviso de reserva enviado por EmailJS");
   return { delivered: true };
 }
 

@@ -17,6 +17,7 @@ jobs:
       NOTIFY_MODE: ses
       SES_FROM_EMAIL: ${{ secrets.SES_FROM_EMAIL }}
       SES_REGION: ${{ secrets.AWS_REGION }}
+      KPI_METRICS_LAMBDA_FUNCTION_NAME: ${{ vars.KPI_METRICS_LAMBDA_FUNCTION_NAME || 'metric-aggregator' }}
     defaults:
       run:
         working-directory: reservation-status-updater
@@ -28,7 +29,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
           cache-dependency-path: reservation-status-updater/package-lock.json
 
@@ -45,6 +46,7 @@ jobs:
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
           aws-region: ${{ secrets.AWS_REGION }}
 
       - name: Deploy to Lambda
@@ -56,11 +58,21 @@ jobs:
           aws lambda wait function-updated \
             --function-name "${{ secrets.LAMBDA_STATUS_FUNCTION_NAME }}"
 
-      # OJO: `update-function-configuration` REEMPLAZA todas las env vars de la Lambda,
-      # no solo una. Por eso aquí se escribe el set COMPLETO.
       - name: Update Lambda env
-        if: ${{ env.DATABASE_URL != '' }}
         run: |
+          test -n "$DATABASE_URL"
+          test -n "$SES_FROM_EMAIL"
+          jq -n \
+            --arg databaseUrl "$DATABASE_URL" \
+            --arg databaseSsl "$DATABASE_SSL" \
+            --arg notifyMode "$NOTIFY_MODE" \
+            --arg fromEmail "$SES_FROM_EMAIL" \
+            --arg region "$SES_REGION" \
+            --arg metricsFunction "$KPI_METRICS_LAMBDA_FUNCTION_NAME" \
+            '{Variables:{DATABASE_URL:$databaseUrl,DATABASE_SSL:$databaseSsl,NOTIFY_MODE:$notifyMode,SES_FROM_EMAIL:$fromEmail,SES_REGION:$region,KPI_METRICS_LAMBDA_FUNCTION_NAME:$metricsFunction}}' \
+            > ../lambda-env.json
           aws lambda update-function-configuration \
             --function-name "${{ secrets.LAMBDA_STATUS_FUNCTION_NAME }}" \
-            --environment "Variables={DATABASE_URL=$DATABASE_URL,DATABASE_SSL=$DATABASE_SSL,NOTIFY_MODE=$NOTIFY_MODE,SES_FROM_EMAIL=$SES_FROM_EMAIL,SES_REGION=$SES_REGION,AWS_REGION=$SES_REGION}"
+            --environment file://../lambda-env.json >/dev/null
+          aws lambda wait function-updated \
+            --function-name "${{ secrets.LAMBDA_STATUS_FUNCTION_NAME }}"

@@ -15,6 +15,7 @@ jobs:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       DATABASE_SSL: ${{ secrets.DATABASE_SSL }}
       RESERVATIONS_QUERY_TOKEN: ${{ secrets.RESERVATIONS_QUERY_TOKEN }}
+      KPI_TABLE_NAME: ${{ vars.KPI_TABLE_NAME || 'hotel-kpi-dashboard' }}
     defaults:
       run:
         working-directory: reservation-query
@@ -43,6 +44,7 @@ jobs:
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
           aws-region: ${{ secrets.AWS_REGION }}
 
       - name: Deploy to Lambda
@@ -61,7 +63,7 @@ jobs:
         run: |
           aws lambda update-function-configuration \
             --function-name "${{ secrets.LAMBDA_QUERY_FUNCTION_NAME }}" \
-            --environment "Variables={DATABASE_URL=$DATABASE_URL,DATABASE_SSL=$DATABASE_SSL,RESERVATIONS_QUERY_TOKEN=$RESERVATIONS_QUERY_TOKEN}"
+            --environment "Variables={DATABASE_URL=$DATABASE_URL,DATABASE_SSL=$DATABASE_SSL,RESERVATIONS_QUERY_TOKEN=$RESERVATIONS_QUERY_TOKEN,KPI_TABLE_NAME=$KPI_TABLE_NAME}"
 
       # La Lambda de lectura se publica con una Function URL: es lo que el BFF invoca
       # para resolver GET /api/v1/reservations. Si ya existe, la actualiza; si no, la crea.

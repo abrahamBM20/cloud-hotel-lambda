@@ -1,7 +1,9 @@
 const repo = require("./reservation.repository");
 const notifier = require("./notifier");
+const { InvokeCommand, LambdaClient } = require("@aws-sdk/client-lambda");
 
 const MESSAGE_TYPE = "reservation.requested";
+const lambdaClient = new LambdaClient({ region: process.env.AWS_REGION || "us-east-1" });
 
 function validateRequest(body) {
   const { reservationId, guestName, roomNumber } = body ?? {};
@@ -29,6 +31,9 @@ async function recordReservation(input) {
       // La reserva ya existía (reintento de SQS): no se duplica ni se vuelve a ocupar.
       const existing = await repo.findReservation(client, request.reservationId);
       await client.query("COMMIT");
+      if (existing && existing.status !== "CANCELADA") {
+        await publishDashboardEvent(request, existing);
+      }
       return { reservationId: request.reservationId, created: false, status: existing?.status ?? "PENDIENTE" };
     }
 
@@ -51,6 +56,10 @@ async function recordReservation(input) {
     client.release();
   }
 
+  if (occupied) {
+    await publishDashboardEvent(request, row);
+  }
+
   // El aviso es best-effort: si la API de avisos falla, la reserva ya quedó guardada y
   // no conviene reintentar el mensaje (duplicaría la fila). Se deja registrado el error.
   try {
@@ -68,6 +77,40 @@ async function recordReservation(input) {
   };
 }
 
+async function publishDashboardEvent(request, row) {
+  const functionName = process.env.KPI_METRICS_LAMBDA_FUNCTION_NAME;
+  if (!functionName) {
+    console.warn("KPI_METRICS_LAMBDA_FUNCTION_NAME no está configurada; no se confirmó la reserva en el panel.");
+    return;
+  }
+
+  const event = makeDashboardEvent(request, row);
+
+  try {
+    await lambdaClient.send(new InvokeCommand({
+      FunctionName: functionName,
+      InvocationType: "Event",
+      Payload: Buffer.from(JSON.stringify(event)),
+    }));
+  } catch (error) {
+    console.error("No se pudo enviar la confirmación de reserva al agregador KPI:", error);
+  }
+}
+
+function makeDashboardEvent(request, row, occurredAt = new Date().toISOString()) {
+  return {
+    eventId: `${request.reservationId}:created`,
+    type: "reservation.created",
+    occurredAt,
+    body: {
+      reservationId: request.reservationId,
+      requestedAt: request.requestedAt || new Date().toISOString(),
+      status: row?.status ?? "PENDIENTE",
+      roomNumber: row?.room_number ?? request.roomNumber,
+    },
+  };
+}
+
 function buildNotice(row, occupied, request) {
   const guest = row?.guest_name ?? request.guestName;
   const room = row?.room_number ?? request.roomNumber;
@@ -77,4 +120,10 @@ function buildNotice(row, occupied, request) {
   return `Nueva reserva ${row?.id ?? request.reservationId}: ${guest} en la habitación ${room} para el ${row?.check_in ?? request.checkIn}.`;
 }
 
-module.exports = { recordReservation, buildNotice, MESSAGE_TYPE };
+module.exports = {
+  recordReservation,
+  buildNotice,
+  MESSAGE_TYPE,
+  publishDashboardEvent,
+  makeDashboardEvent,
+};

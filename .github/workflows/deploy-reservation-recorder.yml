@@ -11,15 +11,17 @@ on:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    # Se expone el secret como env porque el contexto `secrets`
-    # no está permitido dentro de un `if:` (da "Unrecognized named-value").
-    # Si el secret no existe, queda como string vacío y el paso se salta.
+    # Se exponen secrets como env para validar y aplicar la configuración completa.
+    # Si falta un secret requerido, el paso de configuración falla explícitamente.
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       DATABASE_SSL: ${{ secrets.DATABASE_SSL }}
-      NOTIFY_MODE: ses
-      SES_FROM_EMAIL: ${{ secrets.SES_FROM_EMAIL }}
-      SES_REGION: ${{ secrets.AWS_REGION }}
+      NOTIFY_MODE: emailjs
+      EMAILJS_PRIVATE_KEY: ${{ secrets.EMAILJS_PRIVATE_KEY }}
+      EMAILJS_PUBLIC_KEY: ${{ secrets.EMAILJS_PUBLIC_KEY }}
+      EMAILJS_SERVICE_ID: ${{ secrets.EMAILJS_SERVICE_ID }}
+      EMAILJS_TEMPLATE_ID: ${{ secrets.EMAILJS_TEMPLATE_ID }}
+      KPI_METRICS_LAMBDA_FUNCTION_NAME: ${{ vars.KPI_METRICS_LAMBDA_FUNCTION_NAME || 'metric-aggregator' }}
     defaults:
       run:
         working-directory: reservation-recorder
@@ -31,7 +33,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
           cache-dependency-path: reservation-recorder/package-lock.json
 
@@ -48,6 +50,7 @@ jobs:
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
           aws-region: ${{ secrets.AWS_REGION }}
 
       - name: Deploy to Lambda
@@ -61,11 +64,26 @@ jobs:
           aws lambda wait function-updated \
             --function-name "${{ secrets.LAMBDA_RECORDER_FUNCTION_NAME }}"
 
-      # OJO: `update-function-configuration` REEMPLAZA todas las env vars de la Lambda,
-      # no solo una. Por eso aquí se escribe el set COMPLETO.
       - name: Update Lambda env
-        if: ${{ env.DATABASE_URL != '' }}
         run: |
+          test -n "$DATABASE_URL"
+          test -n "$EMAILJS_PRIVATE_KEY"
+          test -n "$EMAILJS_PUBLIC_KEY"
+          test -n "$EMAILJS_SERVICE_ID"
+          test -n "$EMAILJS_TEMPLATE_ID"
+          jq -n \
+            --arg databaseUrl "$DATABASE_URL" \
+            --arg databaseSsl "$DATABASE_SSL" \
+            --arg notifyMode "$NOTIFY_MODE" \
+            --arg privateKey "$EMAILJS_PRIVATE_KEY" \
+            --arg publicKey "$EMAILJS_PUBLIC_KEY" \
+            --arg serviceId "$EMAILJS_SERVICE_ID" \
+            --arg templateId "$EMAILJS_TEMPLATE_ID" \
+            --arg metricsFunction "$KPI_METRICS_LAMBDA_FUNCTION_NAME" \
+            '{Variables:{DATABASE_URL:$databaseUrl,DATABASE_SSL:$databaseSsl,NOTIFY_MODE:$notifyMode,EMAILJS_PRIVATE_KEY:$privateKey,EMAILJS_PUBLIC_KEY:$publicKey,EMAILJS_SERVICE_ID:$serviceId,EMAILJS_TEMPLATE_ID:$templateId,KPI_METRICS_LAMBDA_FUNCTION_NAME:$metricsFunction}}' \
+            > ../lambda-env.json
           aws lambda update-function-configuration \
             --function-name "${{ secrets.LAMBDA_RECORDER_FUNCTION_NAME }}" \
-            --environment "Variables={DATABASE_URL=$DATABASE_URL,DATABASE_SSL=$DATABASE_SSL,NOTIFY_MODE=$NOTIFY_MODE,SES_FROM_EMAIL=$SES_FROM_EMAIL,SES_REGION=$SES_REGION,AWS_REGION=$SES_REGION}"
+            --environment file://../lambda-env.json >/dev/null
+          aws lambda wait function-updated \
+            --function-name "${{ secrets.LAMBDA_RECORDER_FUNCTION_NAME }}"

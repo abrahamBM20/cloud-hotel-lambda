@@ -1,0 +1,109 @@
+name: Deploy hotel event Lambdas
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'payment-charge/**'
+      - 'payment-confirm/**'
+      - 'audit-trail-logger/**'
+      - 'metric-aggregator/**'
+      - '.github/workflows/deploy-event-lambdas.yml'
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        function:
+          - payment-charge
+          - payment-confirm
+          - audit-trail-logger
+          - metric-aggregator
+    env:
+      AWS_REGION: ${{ secrets.AWS_REGION }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      DATABASE_SSL: ${{ secrets.DATABASE_SSL }}
+      AUDIT_TABLE_NAME: ${{ vars.AUDIT_TABLE_NAME || 'hotel-event-audit' }}
+      KPI_TABLE_NAME: ${{ vars.KPI_TABLE_NAME || 'hotel-kpi-dashboard' }}
+      PAYMENT_CHARGE_FUNCTION_NAME: ${{ secrets.PAYMENT_CHARGE_FUNCTION_NAME }}
+      PAYMENT_CONFIRM_FUNCTION_NAME: ${{ secrets.PAYMENT_CONFIRM_FUNCTION_NAME }}
+      AUDIT_LAMBDA_FUNCTION_NAME: ${{ secrets.AUDIT_LAMBDA_FUNCTION_NAME }}
+      KPI_METRICS_LAMBDA_FUNCTION_NAME: ${{ vars.KPI_METRICS_LAMBDA_FUNCTION_NAME || 'metric-aggregator' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: ${{ matrix.function }}/package-lock.json
+
+      - name: Install dependencies and test
+        working-directory: ${{ matrix.function }}
+        run: |
+          npm ci
+          npm test
+          npm ci --omit=dev
+
+      - name: Package Lambda
+        working-directory: ${{ matrix.function }}
+        run: zip -r "../${{ matrix.function }}.zip" . -x "*.git*" "*.DS_Store*" "node_modules/.cache/*"
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Select Lambda and required environment
+        id: config
+        shell: bash
+        working-directory: ${{ matrix.function }}
+        run: |
+          case "${{ matrix.function }}" in
+            payment-charge)
+              FUNCTION_NAME="$PAYMENT_CHARGE_FUNCTION_NAME"
+              jq -n --arg url "$DATABASE_URL" --arg ssl "$DATABASE_SSL" \
+                '{Variables:{DATABASE_URL:$url,DATABASE_SSL:$ssl}}' > ../lambda-env.json
+              ;;
+            payment-confirm)
+              FUNCTION_NAME="$PAYMENT_CONFIRM_FUNCTION_NAME"
+              jq -n --arg url "$DATABASE_URL" --arg ssl "$DATABASE_SSL" \
+                '{Variables:{DATABASE_URL:$url,DATABASE_SSL:$ssl}}' > ../lambda-env.json
+              ;;
+            audit-trail-logger)
+              FUNCTION_NAME="$AUDIT_LAMBDA_FUNCTION_NAME"
+              jq -n --arg table "$AUDIT_TABLE_NAME" \
+                '{Variables:{AUDIT_TABLE_NAME:$table}}' > ../lambda-env.json
+              ;;
+            metric-aggregator)
+              FUNCTION_NAME="$KPI_METRICS_LAMBDA_FUNCTION_NAME"
+              jq -n --arg table "$KPI_TABLE_NAME" \
+                '{Variables:{KPI_TABLE_NAME:$table}}' > ../lambda-env.json
+              ;;
+          esac
+          test -n "$FUNCTION_NAME"
+          if [[ "${{ matrix.function }}" == "payment-charge" || "${{ matrix.function }}" == "payment-confirm" ]]; then test -n "$DATABASE_URL"; fi
+          echo "function_name=$FUNCTION_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy code and configuration
+        working-directory: ${{ matrix.function }}
+        run: |
+          aws lambda update-function-code \
+            --function-name "${{ steps.config.outputs.function_name }}" \
+            --zip-file "fileb://../${{ matrix.function }}.zip"
+          aws lambda wait function-updated \
+            --function-name "${{ steps.config.outputs.function_name }}"
+          aws lambda update-function-configuration \
+            --function-name "${{ steps.config.outputs.function_name }}" \
+            --environment file://../lambda-env.json >/dev/null
+          aws lambda wait function-updated \
+            --function-name "${{ steps.config.outputs.function_name }}"

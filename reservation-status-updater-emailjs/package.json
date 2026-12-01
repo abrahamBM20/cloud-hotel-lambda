@@ -1,0 +1,17 @@
+{
+  "name": "reservation-status-updater-emailjs",
+  "version": "1.0.0",
+  "description": "Consumes reservation status events from SQS, updates Supabase, and sends EmailJS notices",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "type": "commonjs",
+  "dependencies": {
+    "@aws-sdk/client-lambda": "^3.1182.0",
+    "pg": "^8.23.1"
+  }
+}
